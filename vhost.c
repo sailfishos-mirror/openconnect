@@ -143,19 +143,21 @@ static int setup_vring(struct openconnect_info *vpninfo, int idx)
 
 static int testaddr(unsigned long addr)
 {
-	void *res = mmap((void *)addr, getpagesize(), PROT_NONE,
-			 MAP_FIXED|MAP_ANONYMOUS, -1, 0);
-	if (res == MAP_FAILED) {
-		if (errno == EEXIST || errno == EINVAL)
-			return 1;
+	size_t len = getpagesize();
+	void *want = (void *)addr;
+	unsigned char vec;
 
-		/* We get ENOMEM for a bad virtual address */
-		return 0;
+	/* Use a hint so we never replace an existing mapping. EINVAL from
+	 * a deliberately invalid MAP_FIXED request doesn't validate addr. */
+	void *res = mmap(want, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (res != MAP_FAILED) {
+		int exact = res == want;
+		munmap(res, len);
+		if (exact)
+			return 1;
 	}
-	/* It shouldn't actually succeed without either MAP_SHARED or
-	 * MAP_PRIVATE in the flags, but just in case... */
-	munmap((void *)addr, getpagesize());
-	return 1;
+	/* The hint can also be ignored because the page is already mapped. */
+	return mincore(want, len, &vec) == 0;
 }
 
 static int find_vmem_range(struct openconnect_info *vpninfo,
