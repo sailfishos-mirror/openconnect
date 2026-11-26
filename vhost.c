@@ -33,6 +33,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,8 +62,11 @@ static int setup_vring(struct openconnect_info *vpninfo, int idx)
 		return -EINVAL;
 
 	vring->desc = calloc(vpninfo->vhost_ring_size, sizeof(*vring->desc));
-	vring->avail = calloc(vpninfo->vhost_ring_size + 3, 2);
-	vring->used = calloc(1 + (vpninfo->vhost_ring_size * 2), 4);
+	/* VIRTIO_RING_F_EVENT_IDX adds a 16-bit index after each ring. */
+	vring->avail = calloc(1, offsetof(struct vring_avail, ring[vpninfo->vhost_ring_size]) +
+			      sizeof(uint16_t));
+	vring->used = calloc(1, offsetof(struct vring_used, ring[vpninfo->vhost_ring_size]) +
+			     sizeof(uint16_t));
 
 	if (!vring->desc || !vring->avail || !vring->used)
 		return -ENOMEM;
@@ -426,14 +430,13 @@ void shutdown_vhost(struct openconnect_info *vpninfo)
  *		struct virtq_used_elem ring[ Queue Size ];
  *		le16 avail_event;
  *	};
- *
- * So if we thought of it as an array of 16-bit values, 'flags' would
- * be at element [0], 'idx' at [1], the ring would start at [2], the
- * *second* element of the ring would be at [ 2 + 4 ] since each element
- * is as big as four 16-bit values, and thus avail_event would be at
- *  [2 + 4 * RING_SIZE ]
  */
-#define AVAIL_EVENT(v, r) ((&(r)->used->flags)[2 + ((v)->vhost_ring_size * 4)])
+static uint16_t get_avail_event(const struct openconnect_info *vpninfo, const struct oc_vring *ring)
+{
+	uint16_t event;
+	memcpy(&event, &ring->used->ring[vpninfo->vhost_ring_size], sizeof(event));
+	return vio16(event);
+}
 
 static void dump_vring(struct openconnect_info *vpninfo, struct oc_vring *ring)
 {
@@ -444,13 +447,15 @@ static void dump_vring(struct openconnect_info *vpninfo, struct oc_vring *ring)
 
 	vpn_progress(vpninfo, PRG_ERR, "#   ADDR         AVAIL         USED\n");
 
-	/* Not an off-by-one; it's dumping avail_event and used_event too. */
-	for (int i = 0; i < vpninfo->vhost_ring_size + 1; i++)
+	for (int i = 0; i < vpninfo->vhost_ring_size; i++)
 		vpn_progress(vpninfo, PRG_ERR,
 			     "%d %p %x %x\n", i,
 			     (void *)(unsigned long)vio64(ring->desc[i].addr),
 			     vio16(ring->avail->ring[i]),
 			     vio32(ring->used->ring[i].id));
+
+	vpn_progress(vpninfo, PRG_ERR, "used_event %x avail_event %x\n",
+		     vio16(USED_EVENT(vpninfo, ring)), get_avail_event(vpninfo, ring));
 }
 
 /* With thanks to Eugenio Pérez Martin <eperezma@redhat.com> for writing
@@ -547,7 +552,7 @@ static inline int process_ring(struct openconnect_info *vpninfo, int tx, uint64_
 			 * our CPU on the RX and crypto; there's not a lot of point
 			 * otherwise. */
 			if (!*kick && vpninfo->incoming_queue.count < vpninfo->max_qlen / 2 &&
-			    next_avail == AVAIL_EVENT(vpninfo, ring)) {
+			    next_avail == get_avail_event(vpninfo, ring)) {
 				if (!os_write_tun(vpninfo, this)) {
 					vpninfo->stats.rx_pkts++;
 					vpninfo->stats.rx_bytes += this->len;
@@ -590,9 +595,9 @@ static inline int process_ring(struct openconnect_info *vpninfo, int tx, uint64_
 
 		ring->avail->idx = vio16(++next_avail);
 		barrier();
-		uint16_t avail_event = AVAIL_EVENT(vpninfo, ring);
+		uint16_t avail_event = get_avail_event(vpninfo, ring);
 		barrier();
-		if (avail_event == vio16(next_avail-1))
+		if (avail_event == (uint16_t)(next_avail - 1))
 			*kick = 1;
 
 		desc = ring->avail->ring[next_avail & ring_mask];
