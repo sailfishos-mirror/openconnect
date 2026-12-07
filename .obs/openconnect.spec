@@ -172,7 +172,7 @@ make VERBOSE=1 XFAIL_TESTS="auth-nonascii bad_dtls_test" check
 %{_libdir}/pkgconfig/openconnect.pc
 
 %changelog
-* Wed Feb 23 2022 OpenConnect Team <openconnect-devel@lists.infradead.org> - %{version}-%{release}
+* Wed Feb 23 2022 OpenConnect Team <openconnect-devel@lists.infradead.org> - %{version}
 - Adapt for SUSE builds for OBS
-* Tue Jul 16 2019 David Woodhouse <dwmw2@infradead.org> - %{version}-%{release}
+* Tue Jul 16 2019 David Woodhouse <dwmw2@infradead.org> - %{version}
 - Autopackaging for COPR
