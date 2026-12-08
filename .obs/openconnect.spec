@@ -131,6 +131,8 @@ fi
 		--disable-docs \
 %endif
 		--with-vpnc-script=/etc/vpnc/vpnc-script
+make version.c
+sed -i -e 's|".*"|"v%{version}"|' version.c
 make %{?_smp_mflags} V=1
 
 
